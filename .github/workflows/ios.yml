@@ -1,0 +1,181 @@
+name: ios
+
+# Builds WebRTC.xcframework from upstream WebRTC source (pins in config/webrtc.env),
+# compares it byte for byte with stasel/WebRTC's release of the same tag, and on a
+# release run attests and publishes it.
+#
+# Release runs: push a tag ios-m<milestone>-r<n>, or run manually with release_tag set.
+# A manual run with an empty release_tag only builds (artifacts kept 14 days).
+
+on:
+  push:
+    tags:
+      - 'ios-m*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Publish a release under this tag (ios-m<milestone>-r<n>). Empty = build only.'
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ios-${{ github.ref }}-${{ inputs.release_tag || 'tag' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # stasel/WebRTC's release job ran on macos-latest = macos-26 arm64 for this milestone.
+    runs-on: macos-26
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = "push" ]; then tag="$REF_NAME"; else tag="$INPUT_TAG"; fi
+          if [ -n "$tag" ] && ! printf '%s' "$tag" | grep -Eq '^ios-m[0-9]+-r[0-9]+$'; then
+            echo "::error::release tag must look like ios-m159-r1"; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # stasel/WebRTC's release job used actions/setup-python "3.x", which was 3.15.2.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15.2'
+
+      - name: Build (stasel/WebRTC scripts/build.sh, unmodified)
+        run: bash scripts/ios/build.sh "$RUNNER_TEMP/dist"
+
+      - name: Compare with stasel/WebRTC's release of the same tag
+        run: |
+          . config/webrtc.env
+          ref="$RUNNER_TEMP/reference/stasel-WebRTC-M${MILESTONE}.xcframework.zip"
+          mkdir -p "$(dirname "$ref")"
+          curl -fsSL --retry 3 -o "$ref" "$STASEL_RELEASE_ZIP_URL"
+          echo "$STASEL_RELEASE_ZIP_SHA256  $ref" | shasum -a 256 -c -
+          bash scripts/ios/compare.sh "$RUNNER_TEMP/dist/WebRTC-M${MILESTONE}.xcframework.zip" "$ref" \
+            "$RUNNER_TEMP/dist/COMPARE-stasel-M${MILESTONE}.md" "stasel/WebRTC ${STASEL_TAG}"
+          cat "$RUNNER_TEMP/dist/COMPARE-stasel-M${MILESTONE}.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checksums and release notes
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          . config/webrtc.env
+          cd "$RUNNER_TEMP/dist"
+          shasum -a 256 * > SHA256SUMS
+          cat SHA256SUMS
+          fw="WebRTC-M${MILESTONE}.xcframework.zip"
+          sum="$(shasum -a 256 "$fw" | awk '{print $1}')"
+          mkdir -p "$RUNNER_TEMP/notes"
+          {
+            echo "WebRTC M${MILESTONE} for iOS, built from upstream source by this repository's [ios workflow](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+            echo
+            echo "- Source: ${WEBRTC_REPO} \`${WEBRTC_BRANCH}\` at \`${WEBRTC_COMMIT}\`"
+            echo "- Build script: stasel/WebRTC \`scripts/build.sh\` at tag \`${STASEL_TAG}\` (\`${STASEL_COMMIT}\`), run unmodified (SHA-256 \`${STASEL_BUILD_SH_SHA256}\` checked)"
+            echo "- Xcode ${XCODE_VERSION} on a GitHub-hosted macos-26 runner; flags in BUILDINFO-ios.txt"
+            echo "- Slices: ios-arm64, ios-x86_64_arm64-simulator, macos-x86_64_arm64, ios-x86_64_arm64-maccatalyst"
+            echo
+            echo "Swift Package Manager:"
+            echo
+            echo '```swift'
+            echo ".binaryTarget("
+            echo "    name: \"WebRTC\","
+            echo "    url: \"${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG:-<tag>}/${fw}\","
+            echo "    checksum: \"${sum}\""
+            echo ")"
+            echo '```'
+            echo
+            echo "Verify:"
+            echo
+            echo '```sh'
+            echo "gh attestation verify ${fw} --repo ${GITHUB_REPOSITORY}"
+            echo "shasum -a 256 -c SHA256SUMS"
+            echo '```'
+            echo
+            cat "COMPARE-stasel-M${MILESTONE}.md"
+            echo
+            echo "SHA-256:"
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+            echo
+            echo "Licences: WebRTC is BSD-3-Clause with an additional patent grant; bundled third-party code is listed with its licences in THIRD_PARTY_LICENSES-ios.md. See THIRD_PARTY_NOTICES.md in this repository."
+          } > "$RUNNER_TEMP/notes/notes.md"
+
+      - name: Upload build output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webrtc-ios
+          path: |
+            ${{ runner.temp }}/dist
+            ${{ runner.temp }}/notes
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  attest:
+    needs: build
+    if: needs.build.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download build output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: webrtc-ios
+          path: out
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/dist/*
+
+  release:
+    needs: [build, attest]
+    if: needs.build.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Download build output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: webrtc-ios
+          path: out
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          milestone="$(printf '%s' "$TAG" | sed -E 's/^ios-m([0-9]+)-r[0-9]+$/\1/')"
+          target=()
+          if [ "$EVENT" != "push" ]; then target=(--target "$GITHUB_SHA"); fi
+          gh release create "$TAG" out/dist/* \
+            --repo "$GITHUB_REPOSITORY" "${target[@]}" \
+            --title "iOS: WebRTC M${milestone} xcframework ($TAG)" \
+            --notes-file out/notes/notes.md \
+            --latest=false

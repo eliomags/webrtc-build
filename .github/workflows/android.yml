@@ -1,0 +1,168 @@
+name: android
+
+# Builds libwebrtc.aar from upstream WebRTC source (pins in config/webrtc.env) with
+# Google's tools_webrtc/android/build_aar.py, checks 16 KB page alignment, and on a
+# release run attests and publishes it.
+#
+# Release runs: push a tag android-m<milestone>-r<n>, or run manually with release_tag set.
+# A manual run with an empty release_tag only builds (artifacts kept 14 days).
+
+on:
+  push:
+    tags:
+      - 'android-m*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Publish a release under this tag (android-m<milestone>-r<n>). Empty = build only.'
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: android-${{ github.ref }}-${{ inputs.release_tag || 'tag' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$EVENT" = "push" ]; then tag="$REF_NAME"; else tag="$INPUT_TAG"; fi
+          if [ -n "$tag" ] && ! printf '%s' "$tag" | grep -Eq '^android-m[0-9]+-r[0-9]+$'; then
+            echo "::error::release tag must look like android-m159-r1"; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space
+        id: disk
+        run: echo "work=$(bash scripts/android/free-disk.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Build (tools_webrtc/android/build_aar.py)
+        env:
+          WORK: ${{ steps.disk.outputs.work }}
+        run: bash scripts/android/build.sh "$WORK" "$RUNNER_TEMP/dist"
+
+      - name: Checksums and release notes
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          . config/webrtc.env
+          cd "$RUNNER_TEMP/dist"
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          aar="libwebrtc-M${MILESTONE}.aar"
+          mkdir -p "$RUNNER_TEMP/notes"
+          {
+            echo "WebRTC M${MILESTONE} for Android, built from upstream source by this repository's [android workflow](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+            echo
+            echo "- Source: ${WEBRTC_REPO} \`${WEBRTC_BRANCH}\` at \`${WEBRTC_COMMIT}\`"
+            echo "- Build script: \`tools_webrtc/android/build_aar.py\` from that commit, unmodified"
+            echo "- ABIs: ${ANDROID_ABIS}; extra GN args: \`${ANDROID_EXTRA_GN_ARGS}\` (no software H.264)"
+            echo "- Built on a GitHub-hosted ubuntu-24.04 runner with the toolchains pinned by WebRTC's DEPS; flags in BUILDINFO-android.txt"
+            echo
+            echo "Download URL: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG:-<tag>}/${aar}"
+            echo
+            echo "Verify:"
+            echo
+            echo '```sh'
+            echo "gh attestation verify ${aar} --repo ${GITHUB_REPOSITORY}"
+            echo "sha256sum -c SHA256SUMS"
+            echo '```'
+            echo
+            echo "16 KB page size:"
+            echo
+            echo '```'
+            cat ALIGNMENT-16KB-android.txt 2>/dev/null || echo "(no 16 KB report)"
+            echo '```'
+            echo
+            echo "SHA-256:"
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+            echo
+            echo "Licences: WebRTC is BSD-3-Clause with an additional patent grant; bundled third-party code is listed with its licences in THIRD_PARTY_LICENSES-android.md. See THIRD_PARTY_NOTICES.md in this repository."
+          } > "$RUNNER_TEMP/notes/notes.md"
+          cat ALIGNMENT-16KB-android.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Upload build output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webrtc-android
+          path: |
+            ${{ runner.temp }}/dist
+            ${{ runner.temp }}/notes
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Require the 16 KB page-size check to pass
+        run: |
+          grep -q '^RESULT: PASS' "$RUNNER_TEMP/dist/ALIGNMENT-16KB-android.txt"
+
+  attest:
+    needs: build
+    if: needs.build.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download build output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: webrtc-android
+          path: out
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/dist/*
+
+  release:
+    needs: [build, attest]
+    if: needs.build.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Download build output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: webrtc-android
+          path: out
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          milestone="$(printf '%s' "$TAG" | sed -E 's/^android-m([0-9]+)-r[0-9]+$/\1/')"
+          target=()
+          if [ "$EVENT" != "push" ]; then target=(--target "$GITHUB_SHA"); fi
+          gh release create "$TAG" out/dist/* \
+            --repo "$GITHUB_REPOSITORY" "${target[@]}" \
+            --title "Android: WebRTC M${milestone} AAR ($TAG)" \
+            --notes-file out/notes/notes.md \
+            --latest=false
