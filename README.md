@@ -48,18 +48,24 @@ Tags are `ios-m<milestone>-r<n>` and `android-m<milestone>-r<n>`. Each release h
 
 ## Results for M159
 
-- iOS (`ios-m159-r1`): the WebRTC Mach-O of the device slice `ios-arm64` (unsigned in both) and
-  of the macOS and Mac Catalyst slices is byte-identical to stasel/WebRTC `159.0.0`. The
-  simulator slice's Mach-O differs only in its ad-hoc code signature and is byte-identical once
-  the signature is removed. The signature seals the framework's `Info.plist`, and each
-  framework's `Info.plist` records the build machine's macOS build (`BuildMachineOSBuild`:
-  25G342 here, 25G332 for stasel's build); that key is the only difference in the
-  `Info.plist` files of the device, simulator and Catalyst slices. So the device Mach-O is
-  byte-identical, while the device slice as a whole differs in that one `Info.plist` key.
-  Details: `COMPARE-stasel-M159.md` in the release.
-- Android (`android-m159-r1`): `arm64-v8a` and `x86_64` libraries have 16 KB (`0x4000`) `PT_LOAD`
-  alignment; `armeabi-v7a` (32-bit, not covered by the 16 KB requirement) has 4 KB. Details:
-  `ALIGNMENT-16KB-android.txt` in the release.
+Current releases: `ios-m159-r2` and `android-m159-r2`. They were built with depot_tools
+pinned on both platforms and with the iOS licence file covering all four slices. Their
+libraries are file-for-file identical to `ios-m159-r1` / `android-m159-r1` (the earlier
+releases, kept for reference); only the zip files' timestamps differ, so the zip and AAR
+checksums are new.
+
+- iOS: the WebRTC Mach-O of the device slice `ios-arm64` (unsigned in both) and of the macOS
+  and Mac Catalyst slices is byte-identical to stasel/WebRTC `159.0.0`. The simulator slice's
+  Mach-O differs only in its ad-hoc code signature and is byte-identical once the signature is
+  removed. The signature seals the framework's `Info.plist`, and each framework's `Info.plist`
+  records the build machine's macOS build (`BuildMachineOSBuild`: 25G342 here, 25G332 for
+  stasel's build); that key is the only difference in the `Info.plist` files of the device,
+  simulator and Catalyst slices. So the device Mach-O is byte-identical, while the device
+  slice as a whole differs in that one `Info.plist` key. Details: `COMPARE-stasel-M159.md` in
+  each release.
+- Android: `arm64-v8a` and `x86_64` libraries have 16 KB (`0x4000`) `PT_LOAD` alignment;
+  `armeabi-v7a` (32-bit, not covered by the 16 KB requirement) has 4 KB. Details:
+  `ALIGNMENT-16KB-android.txt` in each release.
 
 ## How to verify a file
 
@@ -95,9 +101,10 @@ bash scripts/ios/compare.sh WebRTC-M159.xcframework.zip <stasel's WebRTC-M159.xc
 
 - iOS: run `scripts/ios/build.sh <dist-dir>` on macOS with Xcode 26.5 installed
   (it calls `sudo xcode-select` and builds in `/Users/runner/work/WebRTC/WebRTC`; set `BUILD_ROOT`
-  to build elsewhere). One to two and a half hours on a GitHub `macos-26` runner (M159: 2 h).
+  to build elsewhere). Two to two and a half hours on a GitHub `macos-26` runner (M159: 2 h 00 min
+  and 2 h 14 min).
 - Android: run `scripts/android/build.sh <work-dir> <dist-dir>` on Ubuntu 22.04 or 24.04
-  with about 60 GB free. About an hour on a GitHub `ubuntu-24.04` runner (M159: 50 min).
+  with about 60 GB free. About an hour on a GitHub `ubuntu-24.04` runner (M159: 40 to 50 min).
 
 ## Updating to a new milestone
 

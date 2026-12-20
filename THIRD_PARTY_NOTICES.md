@@ -46,7 +46,7 @@ given as a guide; the licence texts in the release files are what applies.
 | compiler-rt, libunwind | Apache 2.0 with LLVM exception | - | yes |
 | cpu_features | Apache 2.0 | - | yes |
 | jni_zero | BSD 3-Clause | - | yes |
-| libjpeg_turbo | IJG, BSD 3-Clause and zlib | - | yes |
+| libjpeg_turbo | IJG, BSD 3-Clause and zlib | macOS slice only | yes |
 
 A future milestone can change this list; each release's `THIRD_PARTY_LICENSES-*.md` is
 generated for that build and is authoritative.
