@@ -54,11 +54,18 @@ Tags are `ios-m<milestone>-r<n>` and `android-m<milestone>-r<n>`. Each release h
 
 ## Results for M159
 
-Current releases: `ios-m159-r2` and `android-m159-r2`. They were built with depot_tools
-pinned on both platforms and with the iOS licence file covering all four slices. Their
-libraries are file-for-file identical to `ios-m159-r1` / `android-m159-r1` (the earlier
-releases, kept for reference); only the zip files' timestamps differ, so the zip and AAR
-checksums are new.
+Current releases: `ios-m159-r2` and `android-m159-r3`. They were built with depot_tools
+pinned on both platforms and with the iOS licence file covering all four slices. The iOS
+libraries are file-for-file identical to `ios-m159-r1` (kept for reference); only the zip
+files' timestamps differ, so the zip checksum is new.
+
+`android-m159-r3` is the first Android release with Java 17 class files and the JNI glue in its
+`classes.jar` (see "Android: the Java classes"); `android-m159-r1` and `-r2` (kept for
+reference) lack both. Its three `libjingle_peerconnection_so.so` files and its
+`AndroidManifest.xml` are byte-identical to r1's and r2's. Its AAR is reproducible: a
+build-only run of the same commit wrote the same file (SHA-256
+`1a6bcbfa342a8ae1550dd306f4d6136af3b701a413096be564352bff75ef5cd4`), although
+`build_aar.py`'s own AAR differs between runs (zip timestamps).
 
 - iOS: the WebRTC Mach-O of the device slice `ios-arm64` (unsigned in both) and of the macOS
   and Mac Catalyst slices is byte-identical to stasel/WebRTC `159.0.0`. The simulator slice's
@@ -72,6 +79,11 @@ checksums are new.
 - Android: `arm64-v8a` and `x86_64` libraries have 16 KB (`0x4000`) `PT_LOAD` alignment;
   `armeabi-v7a` (32-bit, not covered by the 16 KB requirement) has 4 KB. Details:
   `ALIGNMENT-16KB-android.txt` in each release.
+- Android (r3): 514 classes, all major 61 (Java 17): `build_aar.py`'s 465 classes compiled
+  again (every non-synthetic member unchanged), 47 `<Class>Jni` classes, `J.N` and
+  `org.jni_zero.GEN_JNI`. All 193 native methods of `J.N` are exported by the library of each
+  ABI; the only Java method without native code is `org.webrtc.LibaomAv1Encoder.create` (no
+  AV1 encoder in the library). Details: `JAVA-android.txt`.
 
 ## Android: the Java classes
 
