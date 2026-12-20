@@ -129,9 +129,9 @@ done
   echo "### Verdict"
   echo
   if [ "$ALL_EQUAL" = 1 ]; then
-    echo "EQUAL: every WebRTC Mach-O in this build is byte-identical to $REF_LABEL."
+    echo "EQUAL: every WebRTC Mach-O in this build is byte-identical to $REF_LABEL. This is about the Mach-O files only; any other file that differs (for example a framework's Info.plist) is listed above."
   elif [ "$ALL_CODE_EQUAL" = 1 ]; then
-    echo "CODE-EQUAL: every WebRTC Mach-O is byte-identical to $REF_LABEL once the code signature is removed; only the ad-hoc signature differs (see the files listed above)."
+    echo "CODE-EQUAL: every WebRTC Mach-O is byte-identical to $REF_LABEL once the code signature is removed; the Mach-Os that differ as shipped differ only in their ad-hoc signature. Other files that differ (for example a framework's Info.plist) are listed above."
   else
     echo "DIFFERENT: at least one WebRTC Mach-O differs from $REF_LABEL even without its code signature (see the table)."
   fi

@@ -1,15 +1,16 @@
 #!/bin/bash
 # Checks the native libraries in an AAR for 16 KB page-size support.
 #
-# 1. ELF: every PT_LOAD segment of each .so must be aligned to at least 16 KB (0x4000),
-#    as Google Play requires for 64-bit ABIs (llvm-readelf -l).
-# 2. ZIP: the libraries are put, uncompressed, into a test APK-style zip under lib/<abi>/,
-#    aligned with `zipalign -P 16 4`, and verified with `zipalign -c -P 16 -v 4`.
-#    (An AAR is not installed as-is; the app's own packaging does this step. This only
-#    shows that the libraries can be stored 16 KB-aligned.)
+# 1. The check: every PT_LOAD segment of each .so must be aligned to at least 16 KB
+#    (0x4000), as Google Play requires for 64-bit ABIs (llvm-readelf -l).
+# 2. A demonstration, not a check: the libraries are put, uncompressed, into a test
+#    APK-style zip under lib/<abi>/, aligned with `zipalign -P 16 4`, and that same zip is
+#    verified with `zipalign -c -P 16 -v 4`. zipalign aligns the zip entries itself, so this
+#    passes for any .so; it only shows the libraries can be stored 16 KB-aligned. An AAR is
+#    not installed as-is: run `zipalign -c -P 16 -v 4` on the app's own APK.
 #
 # Usage: check-16k.sh <aar> <webrtc-src-dir> <report>
-# Exit status: non-zero if a 64-bit library is not 16 KB aligned or zipalign -c fails.
+# Exit status: non-zero if a 64-bit library is not 16 KB aligned (or zipalign errors).
 set -euo pipefail
 
 AAR="$1"
@@ -40,7 +41,7 @@ FAIL=0
   echo "llvm-readelf: ${READELF#"$SRC"/}"
   echo "zipalign:     ${ZIPALIGN#"$SRC"/}"
   echo
-  echo "ELF PT_LOAD alignment (llvm-readelf -lW):"
+  echo "Check: ELF PT_LOAD alignment (llvm-readelf -lW):"
   for so in "$WORK"/aar/jni/*/*.so; do
     abi="$(basename "$(dirname "$so")")"
     aligns="$("$READELF" -lW "$so" | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')"
@@ -63,7 +64,9 @@ FAIL=0
     printf '  %-12s %-32s LOAD align: %s -> %s\n' "$abi" "$(basename "$so")" "$aligns" "$verdict"
   done
   echo
-  echo "ZIP alignment (zipalign -c -P 16 -v 4 on a test zip holding lib/<abi>/*.so, stored):"
+  echo "Demonstration only, not a check (zipalign aligns the test zip itself, so this passes for"
+  echo "any .so; run zipalign -c -P 16 -v 4 on the app's APK): zipalign -P 16 4, then -c, on a"
+  echo "test zip holding lib/<abi>/*.so, stored:"
   mkdir -p "$WORK/apk/lib"
   cp -R "$WORK/aar/jni/." "$WORK/apk/lib/"
   ( cd "$WORK/apk" && zip -q -0 -r "$WORK/test-unaligned.zip" lib )
@@ -77,7 +80,7 @@ FAIL=0
   fi
   echo
   if [ "$FAIL" = 0 ]; then
-    echo "RESULT: PASS (64-bit libraries are 16 KB aligned)"
+    echo "RESULT: PASS (64-bit libraries have 16 KB PT_LOAD alignment)"
   else
     echo "RESULT: FAIL"
   fi

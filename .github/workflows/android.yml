@@ -67,6 +67,12 @@ jobs:
         run: |
           . config/webrtc.env
           cd "$RUNNER_TEMP/dist"
+          if [ ! -s THIRD_PARTY_LICENSES-android.md ]; then
+            if [ -n "$TAG" ]; then
+              echo "::error::THIRD_PARTY_LICENSES-android.md is missing or empty; a release needs it"; exit 1
+            fi
+            echo "::warning::THIRD_PARTY_LICENSES-android.md is missing or empty"
+          fi
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
           aar="libwebrtc-M${MILESTONE}.aar"
@@ -77,18 +83,20 @@ jobs:
             echo "- Source: ${WEBRTC_REPO} \`${WEBRTC_BRANCH}\` at \`${WEBRTC_COMMIT}\`"
             echo "- Build script: \`tools_webrtc/android/build_aar.py\` from that commit, unmodified"
             echo "- ABIs: ${ANDROID_ABIS}; extra GN args: \`${ANDROID_EXTRA_GN_ARGS}\` (no software H.264)"
-            echo "- Built on a GitHub-hosted ubuntu-24.04 runner with the toolchains pinned by WebRTC's DEPS; flags in BUILDINFO-android.txt"
+            echo "- Built on a GitHub-hosted ubuntu-24.04 runner with the toolchains pinned by WebRTC's DEPS; depot_tools pinned at \`${DEPOT_TOOLS_COMMIT}\`; flags in BUILDINFO-android.txt"
             echo
             echo "Download URL: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG:-<tag>}/${aar}"
             echo
             echo "Verify:"
             echo
             echo '```sh'
-            echo "gh attestation verify ${aar} --repo ${GITHUB_REPOSITORY}"
+            echo "gh attestation verify ${aar} --repo ${GITHUB_REPOSITORY} \\"
+            echo "  --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/android.yml \\"
+            echo "  --source-ref ${GITHUB_REF} --deny-self-hosted-runners"
             echo "sha256sum -c SHA256SUMS"
             echo '```'
             echo
-            echo "16 KB page size:"
+            echo "16 KB page size (the ELF PT_LOAD alignment is the check; the zipalign part only shows the libraries can be stored 16 KB-aligned, and the app's own APK still needs zipalign -c -P 16):"
             echo
             echo '```'
             cat ALIGNMENT-16KB-android.txt 2>/dev/null || echo "(no 16 KB report)"

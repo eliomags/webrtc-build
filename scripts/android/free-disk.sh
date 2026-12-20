@@ -5,7 +5,7 @@
 set -euo pipefail
 
 echo "Before:" >&2
-df -h / /mnt 2>/dev/null >&2 || df -h / >&2
+df -h / /mnt >&2 2>/dev/null || df -h / >&2
 
 for d in \
   /usr/share/dotnet \
@@ -32,7 +32,7 @@ fi
 sudo apt-get clean > /dev/null 2>&1 || true
 
 echo "After:" >&2
-df -h / /mnt 2>/dev/null >&2 || df -h / >&2
+df -h / /mnt >&2 2>/dev/null || df -h / >&2
 
 root_free=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
 mnt_free=0

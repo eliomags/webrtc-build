@@ -5,8 +5,10 @@
 # The script is run from /Users/runner/work/WebRTC/WebRTC, the same absolute path that
 # stasel/WebRTC's own GitHub Actions job uses, so that any absolute path that might
 # reach the binaries is identical. Nothing in the WebRTC source or in the outputs is
-# changed. The only differences from stasel's job: BRANCH is the pinned commit SHA
-# instead of the branch name (same commit), and our files are copied out afterwards.
+# changed. The differences from stasel's job: BRANCH is the pinned commit SHA instead of
+# the branch name (same commit); depot_tools is staged at the pinned commit with its
+# self-update turned off (stasel's script would otherwise clone and run depot_tools' main
+# HEAD); and our files are copied out afterwards.
 #
 # Usage: scripts/ios/build.sh <dist-dir>
 set -euo pipefail
@@ -40,14 +42,39 @@ cp "$STASEL_DIR/scripts/build.sh" "$STASEL_DIR/scripts/clean.sh" "$BUILD_ROOT/sc
 cd "$BUILD_ROOT"
 df -h "$BUILD_ROOT"
 
-echo "::group::Run stasel/WebRTC scripts/build.sh (iOS + macOS + Mac Catalyst)"
+# stasel's clean.sh removes depot_tools, src and out; it runs before depot_tools is staged.
 sh scripts/clean.sh
+
+# Stage depot_tools at the pinned commit. stasel's build.sh keeps an existing depot_tools
+# directory and only runs `git pull origin main` in it; `origin` here is a local mirror
+# whose main is the pinned commit, so that pull changes nothing. DEPOT_TOOLS_UPDATE=0
+# (and the .disable_auto_update sentinel) stop gclient and fetch from updating themselves.
+echo "::group::depot_tools at $DEPOT_TOOLS_COMMIT"
+DT_MIRROR="$(mktemp -d)/depot_tools.git"
+git init -q --bare "$DT_MIRROR"
+git -C "$DT_MIRROR" fetch -q --depth 1 "$DEPOT_TOOLS_REPO" "$DEPOT_TOOLS_COMMIT"
+git -C "$DT_MIRROR" update-ref refs/heads/main "$DEPOT_TOOLS_COMMIT"
+git -C "$DT_MIRROR" symbolic-ref HEAD refs/heads/main
+git clone -q --branch main "file://$DT_MIRROR" depot_tools
+test "$(git -C depot_tools rev-parse HEAD)" = "$DEPOT_TOOLS_COMMIT"
+touch depot_tools/.disable_auto_update
+export DEPOT_TOOLS_UPDATE=0
+export DEPOT_TOOLS_METRICS=0
+git -C depot_tools log -1 --format='%H %cI %s'
+echo "::endgroup::"
+
+echo "::group::Run stasel/WebRTC scripts/build.sh (iOS + macOS + Mac Catalyst)"
 BRANCH="$WEBRTC_COMMIT" IOS=true MACOS=true MAC_CATALYST=true sh scripts/build.sh
 echo "::endgroup::"
 
 HEAD_NOW="$(git -C src rev-parse HEAD)"
 if [ "$HEAD_NOW" != "$WEBRTC_COMMIT" ]; then
   echo "::error::WebRTC checkout is at $HEAD_NOW, expected $WEBRTC_COMMIT"
+  exit 1
+fi
+DT_NOW="$(git -C depot_tools rev-parse HEAD)"
+if [ "$DT_NOW" != "$DEPOT_TOOLS_COMMIT" ]; then
+  echo "::error::depot_tools is at $DT_NOW, expected $DEPOT_TOOLS_COMMIT"
   exit 1
 fi
 
@@ -64,14 +91,21 @@ DSYM_NAME="WebRTC-M${MILESTONE}-dSYM.zip"
 mv "${FW_ZIPS[0]}" "$DIST/$FW_NAME"
 mv "${DSYM_ZIPS[0]}" "$DIST/$DSYM_NAME"
 
+# One licence file for every slice in the zip: the iOS device, simulator and Catalyst
+# builds (GN target //sdk:framework_objc) and the macOS builds (//sdk:mac_framework_objc).
 echo "::group::Third-party licences (WebRTC's tools_webrtc/libs/generate_licenses.py)"
 LIC_DIR="$(mktemp -d)"
-if ( cd "$BUILD_ROOT/src" && PATH="$BUILD_ROOT/depot_tools:$PATH" vpython3 tools_webrtc/libs/generate_licenses.py \
-      --target //sdk:framework_objc "$LIC_DIR" \
-      "$OUT/ios-arm64-device" "$OUT/ios-arm64-simulator" "$OUT/ios-x64-simulator" ); then
+if ( cd "$BUILD_ROOT/src" && PATH="$BUILD_ROOT/depot_tools:$PATH" vpython3 "$REPO_DIR/scripts/ios/licenses.py" "$LIC_DIR" \
+      "$OUT/ios-arm64-device=//sdk:framework_objc" \
+      "$OUT/ios-arm64-simulator=//sdk:framework_objc" \
+      "$OUT/ios-x64-simulator=//sdk:framework_objc" \
+      "$OUT/catalyst-x64=//sdk:framework_objc" \
+      "$OUT/catalyst-arm64=//sdk:framework_objc" \
+      "$OUT/macos-x64=//sdk:mac_framework_objc" \
+      "$OUT/macos-arm64=//sdk:mac_framework_objc" ) && [ -s "$LIC_DIR/LICENSE.md" ]; then
   mv "$LIC_DIR/LICENSE.md" "$DIST/THIRD_PARTY_LICENSES-ios.md"
 else
-  echo "::warning::generate_licenses.py failed; THIRD_PARTY_LICENSES-ios.md not produced"
+  echo "::warning::licence generation failed; THIRD_PARTY_LICENSES-ios.md not produced (a release run stops before publishing)"
 fi
 echo "::endgroup::"
 
@@ -86,7 +120,7 @@ INFO="$DIST/BUILDINFO-ios.txt"
   echo "  scripts/build.sh  sha256 $STASEL_BUILD_SH_SHA256 (run unmodified)"
   echo "  invoked as:       BRANCH=$WEBRTC_COMMIT IOS=true MACOS=true MAC_CATALYST=true sh scripts/build.sh"
   echo "  build directory:  $BUILD_ROOT"
-  echo "depot_tools:        $(git -C depot_tools rev-parse HEAD) (cloned at build time by build.sh)"
+  echo "depot_tools:        $(git -C depot_tools rev-parse HEAD) (pinned; staged before build.sh, DEPOT_TOOLS_UPDATE=0)"
   echo "Xcode:              $(xcodebuild -version | tr '\n' ' ')"
   echo "iOS SDK:            $(xcrun --sdk iphoneos --show-sdk-version) ($(xcrun --sdk iphoneos --show-sdk-build-version))"
   echo "macOS:              $(sw_vers -productVersion) ($(sw_vers -buildVersion)) $(uname -m)"

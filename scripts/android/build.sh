@@ -77,10 +77,10 @@ df -h "$WORK"
 
 AAR_NAME="libwebrtc-M${MILESTONE}.aar"
 cp "$AAR" "$DIST/$AAR_NAME"
-if [ -f "$WORK/aar-out/LICENSE.md" ]; then
+if [ -s "$WORK/aar-out/LICENSE.md" ]; then
   cp "$WORK/aar-out/LICENSE.md" "$DIST/THIRD_PARTY_LICENSES-android.md"
 else
-  echo "::warning::build_aar.py did not write LICENSE.md"
+  echo "::warning::build_aar.py did not write LICENSE.md (a release run stops before publishing)"
 fi
 
 echo "::group::16 KB page-size check"
@@ -98,7 +98,7 @@ INFO="$DIST/BUILDINFO-android.txt"
   echo "Build script:       tools_webrtc/android/build_aar.py from that commit (unmodified)"
   echo "  invoked as:       vpython3 tools_webrtc/android/build_aar.py --build-dir out/aar --output libwebrtc.aar --arch ${ABIS[*]} --extra-gn-args ${EXTRA_GN[*]}"
   echo "depot_tools:        $DEPOT_TOOLS_COMMIT"
-  echo "Android NDK:        $(grep -h '^Pkg.Revision' third_party/android_toolchain/ndk/source.properties 2>/dev/null || echo unknown)"
+  echo "Android NDK:        $(find third_party/android_toolchain -maxdepth 3 -name source.properties -exec grep -h 'Pkg.Revision' {} + 2>/dev/null | head -1 | sed 's/.*= *//' || true) (DEPS android_ndk_version $(grep -o "'android_ndk_version': Str('[^']*')" DEPS | sed "s/.*Str('//; s/')//" || true))"
   echo "clang:              $(third_party/llvm-build/Release+Asserts/bin/clang --version | head -1)"
   echo "OS:                 $(lsb_release -ds 2>/dev/null || uname -a)"
   echo "Runner image:       ${ImageOS:-unknown} ${ImageVersion:-unknown}"

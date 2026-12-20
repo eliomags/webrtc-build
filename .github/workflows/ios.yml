@@ -79,6 +79,12 @@ jobs:
         run: |
           . config/webrtc.env
           cd "$RUNNER_TEMP/dist"
+          if [ ! -s THIRD_PARTY_LICENSES-ios.md ]; then
+            if [ -n "$TAG" ]; then
+              echo "::error::THIRD_PARTY_LICENSES-ios.md is missing or empty; a release needs it"; exit 1
+            fi
+            echo "::warning::THIRD_PARTY_LICENSES-ios.md is missing or empty"
+          fi
           shasum -a 256 * > SHA256SUMS
           cat SHA256SUMS
           fw="WebRTC-M${MILESTONE}.xcframework.zip"
@@ -89,7 +95,7 @@ jobs:
             echo
             echo "- Source: ${WEBRTC_REPO} \`${WEBRTC_BRANCH}\` at \`${WEBRTC_COMMIT}\`"
             echo "- Build script: stasel/WebRTC \`scripts/build.sh\` at tag \`${STASEL_TAG}\` (\`${STASEL_COMMIT}\`), run unmodified (SHA-256 \`${STASEL_BUILD_SH_SHA256}\` checked)"
-            echo "- Xcode ${XCODE_VERSION} on a GitHub-hosted macos-26 runner; flags in BUILDINFO-ios.txt"
+            echo "- Xcode ${XCODE_VERSION} on a GitHub-hosted macos-26 runner; depot_tools pinned at \`${DEPOT_TOOLS_COMMIT}\`; flags in BUILDINFO-ios.txt"
             echo "- Slices: ios-arm64, ios-x86_64_arm64-simulator, macos-x86_64_arm64, ios-x86_64_arm64-maccatalyst"
             echo
             echo "Swift Package Manager:"
@@ -105,7 +111,9 @@ jobs:
             echo "Verify:"
             echo
             echo '```sh'
-            echo "gh attestation verify ${fw} --repo ${GITHUB_REPOSITORY}"
+            echo "gh attestation verify ${fw} --repo ${GITHUB_REPOSITORY} \\"
+            echo "  --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/ios.yml \\"
+            echo "  --source-ref ${GITHUB_REF} --deny-self-hosted-runners"
             echo "shasum -a 256 -c SHA256SUMS"
             echo '```'
             echo
@@ -117,7 +125,7 @@ jobs:
             cat SHA256SUMS
             echo '```'
             echo
-            echo "Licences: WebRTC is BSD-3-Clause with an additional patent grant; bundled third-party code is listed with its licences in THIRD_PARTY_LICENSES-ios.md. See THIRD_PARTY_NOTICES.md in this repository."
+            echo "Licences: WebRTC is BSD-3-Clause with an additional patent grant; bundled third-party code of all four slices is listed with its licences in THIRD_PARTY_LICENSES-ios.md. See THIRD_PARTY_NOTICES.md in this repository."
           } > "$RUNNER_TEMP/notes/notes.md"
 
       - name: Upload build output
