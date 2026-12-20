@@ -1,8 +1,9 @@
 name: android
 
 # Builds libwebrtc.aar from upstream WebRTC source (pins in config/webrtc.env) with
-# Google's tools_webrtc/android/build_aar.py, checks 16 KB page alignment, and on a
-# release run attests and publishes it.
+# Google's tools_webrtc/android/build_aar.py, compiles its Java classes again for an older
+# Java release and adds jni_zero's JNI glue (scripts/android/repack-aar.py), checks 16 KB
+# page alignment, and on a release run attests and publishes it.
 #
 # Release runs: push a tag android-m<milestone>-r<n>, or run manually with release_tag set.
 # A manual run with an empty release_tag only builds (artifacts kept 14 days).
@@ -81,7 +82,7 @@ jobs:
             echo "WebRTC M${MILESTONE} for Android, built from upstream source by this repository's [android workflow](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
             echo
             echo "- Source: ${WEBRTC_REPO} \`${WEBRTC_BRANCH}\` at \`${WEBRTC_COMMIT}\`"
-            echo "- Build script: \`tools_webrtc/android/build_aar.py\` from that commit, unmodified"
+            echo "- Build script: \`tools_webrtc/android/build_aar.py\` from that commit, unmodified; then this repository's \`scripts/android/repack-aar.py\`: the AAR's Java classes compiled again from the same sources for Java ${ANDROID_JAVA_RELEASE} (class files major $((44 + ANDROID_JAVA_RELEASE))), plus jni_zero's JNI glue (the \`<Class>Jni\` classes, \`J.N\`, \`org.jni_zero.GEN_JNI\`) that build_aar.py leaves out; the \`.so\` files and AndroidManifest.xml are build_aar.py's, byte for byte (JAVA-android.txt)"
             echo "- ABIs: ${ANDROID_ABIS}; extra GN args: \`${ANDROID_EXTRA_GN_ARGS}\` (no software H.264)"
             echo "- Built on a GitHub-hosted ubuntu-24.04 runner with the toolchains pinned by WebRTC's DEPS; depot_tools pinned at \`${DEPOT_TOOLS_COMMIT}\`; flags in BUILDINFO-android.txt"
             echo
@@ -102,6 +103,12 @@ jobs:
             cat ALIGNMENT-16KB-android.txt 2>/dev/null || echo "(no 16 KB report)"
             echo '```'
             echo
+            echo "Java classes and JNI glue (each J.N native method checked against the exported symbols of every ABI):"
+            echo
+            echo '```'
+            cat JAVA-android.txt 2>/dev/null || echo "(no Java report)"
+            echo '```'
+            echo
             echo "SHA-256:"
             echo
             echo '```'
@@ -111,6 +118,7 @@ jobs:
             echo "Licences: WebRTC is BSD-3-Clause with an additional patent grant; bundled third-party code is listed with its licences in THIRD_PARTY_LICENSES-android.md. See THIRD_PARTY_NOTICES.md in this repository."
           } > "$RUNNER_TEMP/notes/notes.md"
           cat ALIGNMENT-16KB-android.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          cat JAVA-android.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
       - name: Upload build output
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -125,6 +133,10 @@ jobs:
       - name: Require the 16 KB page-size check to pass
         run: |
           grep -q '^RESULT: PASS' "$RUNNER_TEMP/dist/ALIGNMENT-16KB-android.txt"
+
+      - name: Require the Java classes and JNI glue check to pass
+        run: |
+          grep -q '^RESULT: PASS' "$RUNNER_TEMP/dist/JAVA-android.txt"
 
   attest:
     needs: build

@@ -10,6 +10,11 @@ it records that the run used GitHub-hosted runners, not which runner machine bui
 This repository holds only build scripts, workflows and notices. It contains no WebRTC
 source, no patches and no application code.
 
+For Android, one step follows Google's build script: `scripts/android/repack-aar.py` compiles
+the AAR's Java classes again, from the same unmodified sources, for Java 17, and adds the JNI
+glue that jni_zero generates for an app, which `build_aar.py` leaves out (see "Android: the Java
+classes" below). The native libraries are not touched.
+
 ## What is built
 
 All pinned inputs are in [`config/webrtc.env`](config/webrtc.env).
@@ -17,11 +22,11 @@ All pinned inputs are in [`config/webrtc.env`](config/webrtc.env).
 | | iOS | Android |
 |---|---|---|
 | Source | `https://webrtc.googlesource.com/src.git`, `branch-heads/8154` (M159), commit `e4a7ca72d35873b589b3b5cb85bb016c60b2534d` | the same commit |
-| Build script | [stasel/WebRTC](https://github.com/stasel/WebRTC) `scripts/build.sh` at tag `159.0.0` (commit `bd2581ba9b7303ce058fc29bf8b387736991a930`), run unmodified; its SHA-256 is checked before it runs | `tools_webrtc/android/build_aar.py` from the WebRTC commit above, unmodified |
+| Build script | [stasel/WebRTC](https://github.com/stasel/WebRTC) `scripts/build.sh` at tag `159.0.0` (commit `bd2581ba9b7303ce058fc29bf8b387736991a930`), run unmodified; its SHA-256 is checked before it runs | `tools_webrtc/android/build_aar.py` from the WebRTC commit above, unmodified; then `scripts/android/repack-aar.py` (Java classes for Java 17 plus the JNI glue) |
 | Toolchain | Xcode 26.5 (the version stasel/WebRTC's release workflow uses) on a `macos-26` runner; clang, lld, gn and ninja come from WebRTC's DEPS; depot_tools pinned (staged at the pinned commit before stasel's script runs, self-update off, checked after the build) | `ubuntu-24.04` runner; clang, NDK, SDK, JDK, gn and siso come from WebRTC's DEPS; depot_tools pinned, self-update off |
 | Flags | stasel's: `is_debug=false rtc_libvpx_build_vp9=true is_component_build=false rtc_include_tests=false rtc_enable_objc_symbol_export=true enable_stripping=true enable_dsyms=true use_lld=true rtc_ios_use_opengl_rendering=true rtc_system_openh264=true rtc_use_h265=true` (+ per slice `target_cpu`, `target_os`, `target_environment`, `ios_deployment_target`, `ios_enable_code_signing=false`) | build_aar.py's: `target_os="android" is_debug=false is_component_build=false rtc_include_tests=false android_static_analysis="off" use_siso=true` (+ `target_cpu`, `arm_version`) and `rtc_use_h264=false` (no software H.264) |
-| Output | `WebRTC-M159.xcframework.zip` (slices `ios-arm64`, `ios-x86_64_arm64-simulator`, `macos-x86_64_arm64`, `ios-x86_64_arm64-maccatalyst`) and `WebRTC-M159-dSYM.zip` | `libwebrtc-M159.aar` (ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`) |
-| Extra checks | each slice's WebRTC Mach-O is compared byte for byte with stasel/WebRTC's release of the same tag, and every other file that differs is listed (`COMPARE-stasel-M159.md`) | ELF `PT_LOAD` alignment of each `.so`, 16 KB required for the 64-bit ABIs (`ALIGNMENT-16KB-android.txt`). The report also shows a `zipalign -P 16` / `zipalign -c -P 16` round trip on a test zip; that is a demonstration, not a check (it passes for any `.so`). The app's own APK still needs `zipalign -c -P 16 -v 4`. |
+| Output | `WebRTC-M159.xcframework.zip` (slices `ios-arm64`, `ios-x86_64_arm64-simulator`, `macos-x86_64_arm64`, `ios-x86_64_arm64-maccatalyst`) and `WebRTC-M159-dSYM.zip` | `libwebrtc-M159.aar` (ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`; Java 17 class files with the JNI glue) |
+| Extra checks | each slice's WebRTC Mach-O is compared byte for byte with stasel/WebRTC's release of the same tag, and every other file that differs is listed (`COMPARE-stasel-M159.md`) | ELF `PT_LOAD` alignment of each `.so`, 16 KB required for the 64-bit ABIs (`ALIGNMENT-16KB-android.txt`). The report also shows a `zipalign -P 16` / `zipalign -c -P 16` round trip on a test zip; that is a demonstration, not a check (it passes for any `.so`). The app's own APK still needs `zipalign -c -P 16 -v 4`. The Java classes and JNI glue are checked by `repack-aar.py` (`JAVA-android.txt`, below). |
 
 The exact GN arguments of every slice and ABI, the toolchain versions and the runner image
 are recorded in `BUILDINFO-ios.txt` / `BUILDINFO-android.txt` and `gn-args-*.tar.gz` in each release.
@@ -44,7 +49,8 @@ Tags are `ios-m<milestone>-r<n>` and `android-m<milestone>-r<n>`. Each release h
   missing or empty. (`ios-m159-r1`'s file was generated for the iOS device and simulator
   slices only.)
 - `BUILDINFO-*.txt`, `gn-args-*.tar.gz`, and `COMPARE-stasel-*.md` (iOS) or
-  `ALIGNMENT-16KB-android.txt` (Android).
+  `ALIGNMENT-16KB-android.txt` and `JAVA-android.txt` (Android; `JAVA-android.txt` from
+  `android-m159-r3` on).
 
 ## Results for M159
 
@@ -66,6 +72,43 @@ checksums are new.
 - Android: `arm64-v8a` and `x86_64` libraries have 16 KB (`0x4000`) `PT_LOAD` alignment;
   `armeabi-v7a` (32-bit, not covered by the 16 KB requirement) has 4 KB. Details:
   `ALIGNMENT-16KB-android.txt` in each release.
+
+## Android: the Java classes
+
+`build_aar.py`'s `classes.jar` is the `dist_jar` `sdk/android:libwebrtc`, made of the jars of its
+direct dependencies. Used outside Chromium it has two problems, which `android-m159-r1` and `-r2`
+still have:
+
+- Chromium compiles Java with `--release 25`, so its class files (major 69) cannot be read by
+  a `javac` older than 25.
+- It lacks the Java that jni_zero generates for the native methods: each `<Class>Jni` class
+  (built in the `generate_jni()` targets' own `*_java` libraries, which are not direct
+  dependencies) and `J.N` with `org.jni_zero.GEN_JNI` (the "final JNI" srcjar of the native
+  library, `sdk/android:libjingle_peerconnection_so__jni_registration`, which Chromium and
+  WebRTC compile into each APK). Without them the first call into WebRTC throws
+  `NoClassDefFoundError`.
+
+`scripts/android/build.sh` therefore builds that final JNI target too (with siso, in the first
+ABI's build directory), and `scripts/android/repack-aar.py`, run with WebRTC's own JDK
+(`third_party/jdk/current`):
+
+1. compiles each `<Class>Jni` the jar needs (one per `Natives` interface) from its
+   `generate_jni()` srcjar with that srcjar's placeholder `GEN_JNI`, keeping only the `*Jni`
+   classes, as the `*_java` library of `generate_jni()` does;
+2. compiles every class of `build_aar.py`'s jar again from its source file (found by package
+   and `SourceFile`) with `javac --release 17`;
+3. compiles the final JNI srcjar (`J/N.java`, `org/jni_zero/GEN_JNI.java`);
+4. checks that the class set is `build_aar.py`'s plus only the glue; that every class keeps its
+   access flags, super class, interfaces, source file and every non-synthetic field and method;
+   that every class file is major 61 or lower; that every `Natives` interface has its `Jni`
+   class; that every native method of `J.N` is exported as `Java_J_N_*` by the `.so` of every
+   ABI; that each `GEN_JNI` method forwards to the `J.N` method of jni_zero's hash; and lists
+   any method a `Jni` class calls whose native code is in no library (M159:
+   `org.webrtc.LibaomAv1Encoder.create`; AV1 encoding is not in this build);
+5. writes the AAR again: the same entries in the same order, `AndroidManifest.xml` and the `.so`
+   files byte for byte from `build_aar.py`, the new `classes.jar`, fixed timestamps.
+
+The result is in `JAVA-android.txt`; the release run stops if it does not pass.
 
 ## How to verify a file
 
