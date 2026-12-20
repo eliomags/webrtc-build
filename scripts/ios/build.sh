@@ -91,20 +91,27 @@ DSYM_NAME="WebRTC-M${MILESTONE}-dSYM.zip"
 mv "${FW_ZIPS[0]}" "$DIST/$FW_NAME"
 mv "${DSYM_ZIPS[0]}" "$DIST/$DSYM_NAME"
 
-# One licence file for every slice in the zip: the iOS device, simulator and Catalyst
-# builds (GN target //sdk:framework_objc) and the macOS builds (//sdk:mac_framework_objc).
+# One licence file for every slice in the zip. WebRTC's licence tool is run as-is, once for
+# the iOS device, simulator and Mac Catalyst builds (GN target //sdk:framework_objc) and once
+# for the macOS builds (//sdk:mac_framework_objc); scripts/ios/merge-licenses.py joins the two.
 echo "::group::Third-party licences (WebRTC's tools_webrtc/libs/generate_licenses.py)"
-LIC_DIR="$(mktemp -d)"
-if ( cd "$BUILD_ROOT/src" && PATH="$BUILD_ROOT/depot_tools:$PATH" vpython3 "$REPO_DIR/scripts/ios/licenses.py" "$LIC_DIR" \
-      "$OUT/ios-arm64-device=//sdk:framework_objc" \
-      "$OUT/ios-arm64-simulator=//sdk:framework_objc" \
-      "$OUT/ios-x64-simulator=//sdk:framework_objc" \
-      "$OUT/catalyst-x64=//sdk:framework_objc" \
-      "$OUT/catalyst-arm64=//sdk:framework_objc" \
-      "$OUT/macos-x64=//sdk:mac_framework_objc" \
-      "$OUT/macos-arm64=//sdk:mac_framework_objc" ) && [ -s "$LIC_DIR/LICENSE.md" ]; then
-  mv "$LIC_DIR/LICENSE.md" "$DIST/THIRD_PARTY_LICENSES-ios.md"
+gen_licenses() { # $1 = output dir, $2 = GN target, rest = build dirs
+  local lic_out="$1" target="$2"
+  shift 2
+  ( cd "$BUILD_ROOT/src" && PATH="$BUILD_ROOT/depot_tools:$PATH" vpython3 tools_webrtc/libs/generate_licenses.py \
+      --target "$target" "$lic_out" "$@" )
+}
+LIC_APPLE="$(mktemp -d)"
+LIC_MAC="$(mktemp -d)"
+if gen_licenses "$LIC_APPLE" //sdk:framework_objc \
+     "$OUT/ios-arm64-device" "$OUT/ios-arm64-simulator" "$OUT/ios-x64-simulator" \
+     "$OUT/catalyst-x64" "$OUT/catalyst-arm64" \
+   && gen_licenses "$LIC_MAC" //sdk:mac_framework_objc "$OUT/macos-x64" "$OUT/macos-arm64" \
+   && python3 "$REPO_DIR/scripts/ios/merge-licenses.py" \
+     "$LIC_APPLE/LICENSE.md" "$LIC_MAC/LICENSE.md" "$DIST/THIRD_PARTY_LICENSES-ios.md"; then
+  :
 else
+  rm -f "$DIST/THIRD_PARTY_LICENSES-ios.md"
   echo "::warning::licence generation failed; THIRD_PARTY_LICENSES-ios.md not produced (a release run stops before publishing)"
 fi
 echo "::endgroup::"
